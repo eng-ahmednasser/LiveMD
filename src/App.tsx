@@ -19,12 +19,16 @@ md.renderer.rules.fence = function (tokens, idx, options, env, self) {
   return `<pre><code${langClass}>${md.utils.escapeHtml(token.content)}</code></pre>\n`;
 };
 
-// ── mermaid init ────────────────────────────────────────────────
+// ── mermaid init (theme set dynamically in component) ───────────
 mermaid.initialize({
   startOnLoad: false,
   theme: "default",
   securityLevel: "loose",
 });
+
+// ── theme persistence ───────────────────────────────────────────
+const THEME_KEY = "md-editor-theme";
+type Theme = "dark" | "light";
 
 // ── CORS proxy for fetching external URLs ───────────────────────
 const CORS_PROXIES = [
@@ -197,9 +201,16 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
   const [viewMode, setViewMode] = useState<"split" | "edit" | "preview">("split");
+  const [theme, setTheme] = useState<Theme>(() => {
+    return (localStorage.getItem(THEME_KEY) as Theme) || "dark";
+  });
   const previewRef = useRef<HTMLDivElement>(null);
   const mermaidCounter = useRef(0);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((t) => (t === "dark" ? "light" : "dark"));
+  }, []);
 
   // ── Toast helper ──────────────────────────────────────────
   const showToast = useCallback((msg: string) => {
@@ -284,18 +295,20 @@ export default function App() {
     saveActiveFile(activeFileName);
   }, [content, activeFileName]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Render markdown to HTML
-  const html = useMemo(() => md.render(content), [content]);
-
-  // Reset preview when view mode changes so it re-renders when preview pane mounts
+  // Sync theme to mermaid + localStorage
   const prevHtmlRef = useRef("");
   useEffect(() => {
-    if (viewMode !== "edit") {
-      prevHtmlRef.current = "";
-    }
-  }, [viewMode]);
+    localStorage.setItem(THEME_KEY, theme);
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: theme === "dark" ? "dark" : "default",
+      securityLevel: "loose",
+    });
+    prevHtmlRef.current = "";
+  }, [theme]);
 
-  // Update preview DOM and render mermaid
+  // Render markdown to HTML
+  const html = useMemo(() => md.render(content), [content]);
   useEffect(() => {
     if (!previewRef.current || html === prevHtmlRef.current) return;
     prevHtmlRef.current = html;
@@ -317,7 +330,7 @@ export default function App() {
         div.innerHTML = `<pre style="color:#c44; white-space:pre-wrap">${code}</pre>`;
       }
     });
-  }, [html, viewMode]);
+  }, [html, theme]);
 
   // ── Keyboard shortcuts ────────────────────────────────────
   useEffect(() => {
@@ -508,6 +521,7 @@ export default function App() {
     const html2pdf = (await import("html2pdf.js")).default;
 
     const clone = previewRef.current.cloneNode(true) as HTMLElement;
+    clone.classList.add("pdf-export");
     clone.style.width = "210mm";
     clone.style.padding = "15mm";
     clone.style.background = "white";
@@ -516,11 +530,15 @@ export default function App() {
 
     await html2pdf()
       .set({
-        margin: 0,
+        margin: 10,
         filename: activeFileName.replace(/\.md$/, ".pdf") || "document.pdf",
         image: { type: "jpeg", quality: 0.98 },
         html2canvas: { scale: 2, useCORS: true },
         jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+        pagebreak: {
+          mode: ["avoid-all", "css"],
+          avoid: ["h1", "h2", "h3", "h4", "h5", "h6", "p", "pre", "blockquote", "table", "ul", "ol", ".mermaid"],
+        },
       })
       .from(clone)
       .save();
@@ -583,6 +601,7 @@ export default function App() {
   return (
     <div
       className={`app ${isDragOver ? "drag-over" : ""}`}
+      data-theme={theme}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -634,7 +653,7 @@ export default function App() {
                 Cancel
               </button>
               <button
-                className="btn btn-primary"
+                className={`btn btn-primary ${urlLoading ? "btn-loading" : ""}`}
                 onClick={importFromUrl}
                 disabled={urlLoading || !urlInput.trim()}
               >
@@ -686,6 +705,29 @@ export default function App() {
         </div>
         <div className="toolbar-right">
           <button
+            className="btn-theme"
+            onClick={toggleTheme}
+            title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          >
+            {theme === "dark" ? (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="5" />
+                <line x1="12" y1="1" x2="12" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="23" />
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                <line x1="1" y1="12" x2="3" y2="12" />
+                <line x1="21" y1="12" x2="23" y2="12" />
+                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+              </svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            )}
+          </button>
+          <button
             className="btn btn-ghost"
             onClick={() => setShowUrlModal(true)}
             title="Import from URL (Ctrl+U)"
@@ -724,74 +766,76 @@ export default function App() {
       </div>
 
       <div className="main-area">
-        {/* Sidebar */}
+        {/* Sidebar overlay */}
         {showSidebar && (
-          <div className="sidebar">
-            <div className="sidebar-header">
-              <span>Files</span>
-              <button className="btn btn-sm" onClick={createFile}>
-                + New
-              </button>
-            </div>
-            <div className="file-list">
-              {files.map((f) => (
-                <div
-                  key={f.name}
-                  className={`file-item ${f.name === activeFileName ? "active" : ""}`}
-                  onClick={() => {
-                    setActiveFileName(f.name);
-                    setContent(f.content);
-                    saveActiveFile(f.name);
-                  }}
-                >
-                  <span className="file-name">{f.name}</span>
-                  <span className="file-actions">
-                    <button
-                      className="btn-tiny"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        renameFile(f.name);
-                      }}
-                      title="Rename"
-                    >
-                      ✎
-                    </button>
-                    <button
-                      className="btn-tiny"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteFile(f.name);
-                      }}
-                      title="Delete"
-                    >
-                      ✕
-                    </button>
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
+          <div
+            className="sidebar-overlay"
+            onClick={() => setShowSidebar(false)}
+          />
         )}
+
+        {/* Sidebar */}
+        <div className={`sidebar ${showSidebar ? "open" : ""}`}>
+          <div className="sidebar-header">
+            <span>Files</span>
+            <button className="btn btn-sm" onClick={createFile}>
+              + New
+            </button>
+          </div>
+          <div className="file-list">
+            {files.map((f) => (
+              <div
+                key={f.name}
+                className={`file-item ${f.name === activeFileName ? "active" : ""}`}
+                onClick={() => {
+                  setActiveFileName(f.name);
+                  setContent(f.content);
+                  saveActiveFile(f.name);
+                }}
+              >
+                <span className="file-name">{f.name}</span>
+                <span className="file-actions">
+                  <button
+                    className="btn-tiny"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      renameFile(f.name);
+                    }}
+                    title="Rename"
+                  >
+                    ✎
+                  </button>
+                  <button
+                    className="btn-tiny"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteFile(f.name);
+                    }}
+                    title="Delete"
+                  >
+                    ✕
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
 
         {/* Editor + Preview */}
         <div className={`split mode-${viewMode}`}>
-          {viewMode !== "preview" && (
-            <div className="editor-pane">
-              <textarea
-                ref={editorRef}
-                className="editor"
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder="Write your markdown here..."
-                spellCheck={false}
-              />
-            </div>
-          )}
-          {viewMode !== "edit" && (
-            <div className="preview-pane">
-              <div ref={previewRef} className="preview markdown-body" />
-            </div>
-          )}
+          <div className={`editor-pane ${viewMode === "preview" ? "hidden" : ""}`}>
+            <textarea
+              ref={editorRef}
+              className="editor"
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              placeholder="Write your markdown here..."
+              spellCheck={false}
+            />
+          </div>
+          <div className={`preview-pane ${viewMode === "edit" ? "hidden" : ""}`}>
+            <div ref={previewRef} className="preview markdown-body" />
+          </div>
         </div>
       </div>
 
